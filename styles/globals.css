@@ -1,0 +1,219 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   Sistema de diseño — Minda CRM
+   Variables CSS del White-Label + tokens de diseño premium.
+   ============================================================ */
+:root {
+  /* Marca (sobreescritas en runtime por ThemeProvider).
+     Paleta por defecto: verde profundo + ámbar — identidad propia,
+     lejos del índigo de plantilla. */
+  --color-brand-primary: #0f766e;
+  --color-brand-secondary: #134e4a;
+  --color-brand-accent: #f59e0b;
+  --color-sidebar-bg: #0c1210;
+
+  /* Superficies — modo claro */
+  --color-surface: #ffffff;
+  --color-surface-muted: #f6f7f6;
+  --color-text-primary: #101613;
+  --color-text-secondary: #6b7280;
+  --color-border: #e6e9e7;
+
+  /* Sombras premium (multi-capa) */
+  --shadow-xs:  0 1px 2px 0 rgb(15 20 17 / 0.04);
+  --shadow-sm:  0 1px 3px 0 rgb(15 20 17 / 0.06), 0 1px 2px -1px rgb(15 20 17 / 0.05);
+  --shadow-md:  0 4px 6px -1px rgb(15 20 17 / 0.07), 0 2px 4px -2px rgb(15 20 17 / 0.06);
+  --shadow-lg:  0 10px 20px -4px rgb(15 20 17 / 0.08), 0 4px 6px -4px rgb(15 20 17 / 0.05);
+  --shadow-glow:
+    0 0 0 1px color-mix(in srgb, var(--color-brand-primary) 12%, transparent),
+    0 4px 16px color-mix(in srgb, var(--color-brand-primary) 16%, transparent);
+}
+
+.dark {
+  --color-surface: #161d1a;
+  --color-surface-muted: #0e1411;
+  --color-text-primary: #f2f5f3;
+  --color-text-secondary: #9aa5a0;
+  --color-border: #26302b;
+}
+
+@layer base {
+  html {
+    @apply antialiased;
+    font-feature-settings: "cv02","cv03","cv04","cv11";
+  }
+  body {
+    @apply bg-surface-muted text-content-primary text-sm;
+    /* Tinte superior derivado del color de marca del tenant */
+    background-image: radial-gradient(
+      ellipse 80% 50% at 50% -20%,
+      color-mix(in srgb, var(--color-brand-primary) 6%, transparent) 0%,
+      transparent 60%
+    );
+  }
+  /* Titulares con la tipografía display del producto */
+  h1, h2 {
+    font-family: var(--font-display), var(--font-inter), sans-serif;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-text-secondary);
+  }
+}
+
+/* ============================================================
+   Estilos de impresión — Factura / Boleta
+   ============================================================ */
+
+/* Ocultar la zona de impresión en pantalla */
+.print-invoice {
+  display: none;
+}
+
+@media print {
+  /* Ocultar todo el UI usando visibility (respeta jerarquía DOM) */
+  body * {
+    visibility: hidden !important;
+  }
+
+  /* Mostrar sólo la zona imprimible */
+  .print-invoice,
+  .print-invoice * {
+    visibility: visible !important;
+  }
+
+  .print-invoice {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    background: white;
+    z-index: 9999;
+  }
+
+  /* Ocultar elementos marcados con no-print */
+  .no-print {
+    display: none !important;
+    visibility: hidden !important;
+  }
+}
+
+/* Layout de la página física de factura */
+.factura-page {
+  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  color: #111;
+  max-width: 680px;
+  margin: 40px auto;
+  padding: 32px;
+}
+
+.factura-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 2px solid #111;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+}
+
+.factura-brand {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  margin: 0 0 4px;
+}
+
+.factura-sub {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #555;
+  margin: 0;
+}
+
+.factura-meta {
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.factura-cliente {
+  background: #f8f8f8;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  line-height: 1.7;
+}
+
+.factura-tabla {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 20px;
+}
+
+.factura-tabla th {
+  border-bottom: 2px solid #111;
+  padding: 8px 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #555;
+  font-weight: 600;
+}
+
+.factura-tabla td {
+  padding: 8px 6px;
+  border-bottom: 1px solid #eee;
+  vertical-align: top;
+}
+
+.factura-totales {
+  margin-left: auto;
+  width: 240px;
+  border-top: 2px solid #111;
+  padding-top: 10px;
+}
+
+.factura-total-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 13px;
+  color: #444;
+}
+
+.factura-total-final {
+  font-weight: 700;
+  font-size: 15px;
+  color: #111;
+  border-top: 1px solid #ccc;
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.factura-nota {
+  margin-top: 24px;
+  font-size: 12px;
+  color: #555;
+  border-top: 1px dashed #ccc;
+  padding-top: 12px;
+  font-style: italic;
+}
+
+.factura-pie {
+  margin-top: 40px;
+  text-align: center;
+  font-size: 11px;
+  color: #999;
+  border-top: 1px solid #eee;
+  padding-top: 12px;
+}

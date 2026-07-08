@@ -1,0 +1,390 @@
+// ============================================================
+// Schema Prisma — Minda CRM White-Label
+// Modelo single-tenant por instancia: cada cliente de Minda Code
+// despliega su propia base. TenantConfig guarda marca y módulos.
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ------------------------------------------------------------
+// ENUMS DEL DOMINIO
+// ------------------------------------------------------------
+
+/// Rol del usuario staff dentro del negocio.
+enum Rol {
+  ADMIN
+  STAFF
+  VIEWER
+}
+
+/// Tipo de evento registrado en el historial del cliente.
+enum TipoVisita {
+  VISITA
+  COMPRA
+  SERVICIO
+}
+
+/// Canal de envío de una promoción de marketing.
+enum CanalEnvio {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+/// Estado del envío individual de una promoción.
+enum EstadoEnvio {
+  PENDIENTE
+  ENVIADO
+  FALLIDO
+}
+
+/// Estado del ciclo de vida de una reserva (módulo restaurante).
+enum EstadoReserva {
+  PENDIENTE
+  CONFIRMADA
+  CANCELADA
+  COMPLETADA
+}
+
+/// Zona física donde se ubica una mesa.
+enum ZonaMesa {
+  INTERIOR
+  TERRAZA
+  BARRA
+}
+
+/// Estado de una cita (módulo agenda/servicios).
+enum EstadoCita {
+  PENDIENTE
+  CONFIRMADA
+  CANCELADA
+  COMPLETADA
+}
+
+// ------------------------------------------------------------
+// CONFIGURACIÓN WHITE-LABEL
+// ------------------------------------------------------------
+
+/// Configuración de marca y módulos del tenant.
+/// En modelo single-tenant existe exactamente UNA fila.
+model TenantConfig {
+  id             String   @id @default(uuid()) @db.Uuid
+  brandName      String   @default("Minda CRM") @map("brand_name")
+  logoUrl        String?  @map("logo_url")
+  primaryColor   String   @default("#4F46E5") @map("primary_color")
+  secondaryColor String   @default("#0EA5E9") @map("secondary_color")
+  accentColor    String   @default("#F59E0B") @map("accent_color")
+  sidebarBg      String   @default("#111827") @map("sidebar_bg")
+  /// Moneda para formateo de montos: "PEN" | "USD"
+  currency       String   @default("PEN")
+  /// Módulos activos: "fidelizacion" | "marketing" | "reservas" | "agenda"
+  activeModules  String[] @default(["fidelizacion", "marketing"]) @map("active_modules")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users User[]
+
+  @@map("tenant_config")
+}
+
+// ------------------------------------------------------------
+// USUARIOS (STAFF DEL NEGOCIO)
+// ------------------------------------------------------------
+
+/// Staff del negocio. El `id` coincide con `auth.users.id` de Supabase
+/// para enlazar autenticación con autorización por rol.
+model User {
+  id        String    @id @db.Uuid
+  email     String    @unique
+  nombre    String
+  role      Rol       @default(STAFF)
+  tenantId  String    @map("tenant_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant TenantConfig  @relation(fields: [tenantId], references: [id])
+  notas  NotaCliente[]
+  citas  Cita[]
+
+  @@index([tenantId])
+  @@map("users")
+}
+
+// ------------------------------------------------------------
+// NÚCLEO CRM: CLIENTES, TAGS, VISITAS, NOTAS
+// ------------------------------------------------------------
+
+/// Cliente final del negocio (comensal, paciente, comprador...).
+/// `puntosAcumulados` y `ltv` son columnas desnormalizadas que se
+/// mantienen vía trigger SQL + lógica de fidelización para lecturas O(1).
+model Cliente {
+  id                String    @id @default(uuid()) @db.Uuid
+  nombre            String
+  telefono          String?
+  email             String?
+  fechaNacimiento   DateTime? @map("fecha_nacimiento") @db.Date
+  /// Metadatos variables por nicho (campos custom). JSONB controlado.
+  metadata          Json?     @db.JsonB
+  puntosAcumulados  Int       @default(0) @map("puntos_acumulados")
+  /// Lifetime Value: suma de montos de visitas. Actualizado por trigger.
+  ltv               Decimal   @default(0) @map("ltv") @db.Decimal(12, 2)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tags         ClienteTag[]
+  visitas      Visita[]
+  notas        NotaCliente[]
+  envios       PromocionEnvio[]
+  canjes       CanjeRecompensa[]
+  reservas     Reserva[]
+  preferencia  PreferenciaRestaurante?
+  citas        Cita[]
+
+  @@index([email])
+  @@index([telefono])
+  @@index([deletedAt])
+  @@map("clientes")
+}
+
+/// Definición de un tag (etiqueta de segmentación) con estilo visual.
+model Tag {
+  id     String  @id @default(uuid()) @db.Uuid
+  nombre String  @unique
+  color  String  @default("#6366F1")
+  icono  String?
+
+  clientes ClienteTag[]
+
+  @@map("tags")
+}
+
+// DECISIÓN ARQUITECTURAL: el prompt define "ClienteTag" como pivot con
+// (nombre, color, icono). Se separa en dos tablas: `Tag` (definición
+// reutilizable con estilo) y `ClienteTag` (pivot N:M pura). Así un tag
+// se edita en un solo lugar y la segmentación por tags es consultable
+// con JOINs estructurados, cumpliendo el principio "JSONB controlado".
+/// Tabla pivot Cliente ↔ Tag.
+model ClienteTag {
+  clienteId String   @map("cliente_id") @db.Uuid
+  tagId     String   @map("tag_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([clienteId, tagId])
+  @@index([tagId])
+  @@map("cliente_tags")
+}
+
+/// Evento de historial: visita, compra o servicio consumido.
+model Visita {
+  id        String     @id @default(uuid()) @db.Uuid
+  clienteId String     @map("cliente_id") @db.Uuid
+  fecha     DateTime   @default(now()) @db.Timestamptz(6)
+  monto     Decimal    @default(0) @db.Decimal(12, 2)
+  notas     String?
+  tipo      TipoVisita @default(VISITA)
+  deletedAt DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@index([clienteId])
+  @@index([fecha])
+  @@map("visitas")
+}
+
+/// Nota libre escrita por el staff sobre un cliente.
+model NotaCliente {
+  id        String    @id @default(uuid()) @db.Uuid
+  clienteId String    @map("cliente_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  contenido String
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  autor   User    @relation(fields: [userId], references: [id])
+
+  @@index([clienteId])
+  @@map("notas_cliente")
+}
+
+// ------------------------------------------------------------
+// MARKETING
+// ------------------------------------------------------------
+
+/// Template de promoción con variables dinámicas ({{nombre}}, {{puntos}}).
+model Promocion {
+  id           String     @id @default(uuid()) @db.Uuid
+  titulo       String
+  mensaje      String
+  tipo         CanalEnvio @default(EMAIL)
+  /// Nombres de tags que definen el segmento destinatario.
+  segmentoTags String[]   @map("segmento_tags")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  envios PromocionEnvio[]
+
+  @@map("promociones")
+}
+
+/// Log inmutable de cada envío individual de una promoción.
+model PromocionEnvio {
+  id          String      @id @default(uuid()) @db.Uuid
+  promocionId String      @map("promocion_id") @db.Uuid
+  clienteId   String      @map("cliente_id") @db.Uuid
+  enviadoEn   DateTime    @default(now()) @map("enviado_en") @db.Timestamptz(6)
+  estado      EstadoEnvio @default(PENDIENTE)
+
+  promocion Promocion @relation(fields: [promocionId], references: [id], onDelete: Cascade)
+  cliente   Cliente   @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@index([promocionId])
+  @@index([clienteId])
+  @@map("promocion_envios")
+}
+
+// ------------------------------------------------------------
+// FIDELIZACIÓN
+// ------------------------------------------------------------
+
+/// Configuración del sistema de puntos. Una fila activa a la vez.
+model SistemaRecompensa {
+  id                    String   @id @default(uuid()) @db.Uuid
+  /// Puntos otorgados por cada unidad monetaria de compra.
+  puntosPorCompra       Decimal  @default(1) @map("puntos_por_compra") @db.Decimal(8, 2)
+  /// Puntos mínimos necesarios para canjear la recompensa.
+  umbralCanje           Int      @default(100) @map("umbral_canje")
+  descripcionRecompensa String   @default("Descuento de cortesía") @map("descripcion_recompensa")
+  activo                Boolean  @default(true)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("sistema_recompensa")
+}
+
+/// Historial de canjes de puntos por recompensas.
+model CanjeRecompensa {
+  id              String   @id @default(uuid()) @db.Uuid
+  clienteId       String   @map("cliente_id") @db.Uuid
+  puntosCanjeados Int      @map("puntos_canjeados")
+  fecha           DateTime @default(now()) @db.Timestamptz(6)
+  descripcion     String
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@index([clienteId])
+  @@map("canjes_recompensa")
+}
+
+// ------------------------------------------------------------
+// MÓDULO NICHO: RESTAURANTE
+// ------------------------------------------------------------
+
+/// Mesa física del restaurante.
+model Mesa {
+  id         String   @id @default(uuid()) @db.Uuid
+  numero     Int      @unique
+  capacidad  Int      @default(2)
+  zona       ZonaMesa @default(INTERIOR)
+  disponible Boolean  @default(true)
+
+  reservas Reserva[]
+
+  @@map("mesas")
+}
+
+/// Reserva de mesa para una fecha y hora concretas.
+model Reserva {
+  id              String        @id @default(uuid()) @db.Uuid
+  clienteId       String        @map("cliente_id") @db.Uuid
+  fecha           DateTime      @db.Date
+  hora            String        // formato "HH:mm" (24h)
+  numPersonas     Int           @default(2) @map("num_personas")
+  mesaId          String?       @map("mesa_id") @db.Uuid
+  estado          EstadoReserva @default(PENDIENTE)
+  notasEspeciales String?       @map("notas_especiales")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt       DateTime?     @map("deleted_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  mesa    Mesa?   @relation(fields: [mesaId], references: [id])
+
+  @@index([fecha])
+  @@index([clienteId])
+  @@index([mesaId])
+  @@map("reservas")
+}
+
+/// Preferencias gastronómicas del cliente. JSONB para favoritos
+/// (estructura variable) y TEXT[] para alérgenos (filtrables).
+model PreferenciaRestaurante {
+  id                      String   @id @default(uuid()) @db.Uuid
+  clienteId               String   @unique @map("cliente_id") @db.Uuid
+  platosFavoritos         Json     @default("[]") @map("platos_favoritos") @db.JsonB
+  bebidasFavoritas        Json     @default("[]") @map("bebidas_favoritas") @db.JsonB
+  alergenos               String[] @default([])
+  restriccionesDieteticas String[] @default([]) @map("restricciones_dieteticas")
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@map("preferencias_restaurante")
+}
+
+// ------------------------------------------------------------
+// MÓDULO NICHO: SERVICIOS / AGENDA
+// ------------------------------------------------------------
+
+/// Servicio ofertado por el negocio (corte, consulta, sesión...).
+model ServicioCatalogo {
+  id              String    @id @default(uuid()) @db.Uuid
+  nombre          String
+  duracionMinutos Int       @default(30) @map("duracion_minutos")
+  precioBase      Decimal   @default(0) @map("precio_base") @db.Decimal(12, 2)
+  descripcion     String?
+  activo          Boolean   @default(true)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  citas Cita[]
+
+  @@map("servicios_catalogo")
+}
+
+/// Cita agendada entre un cliente y un miembro del staff.
+model Cita {
+  id             String     @id @default(uuid()) @db.Uuid
+  clienteId      String     @map("cliente_id") @db.Uuid
+  staffId        String     @map("staff_id") @db.Uuid
+  fecha          DateTime   @db.Date
+  horaInicio     String     @map("hora_inicio") // "HH:mm"
+  horaFin        String     @map("hora_fin")    // "HH:mm"
+  servicioId     String?    @map("servicio_id") @db.Uuid
+  /// Nombre del servicio congelado al momento de agendar
+  /// (no cambia si el catálogo se edita después).
+  servicioNombre String     @map("servicio_nombre")
+  estado         EstadoCita @default(PENDIENTE)
+  precio         Decimal    @default(0) @db.Decimal(12, 2)
+  notas          String?
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  cliente  Cliente           @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  staff    User              @relation(fields: [staffId], references: [id])
+  servicio ServicioCatalogo? @relation(fields: [servicioId], references: [id])
+
+  @@index([fecha])
+  @@index([clienteId])
+  @@index([staffId])
+  @@map("citas")
+}
